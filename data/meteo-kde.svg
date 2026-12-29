@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <title>Météo KDE</title>
+  <defs>
+    <linearGradient id="sky" x1="0" x2="0.8" y1="0" y2="1">
+      <stop offset="0" stop-color="#2377d2"/>
+      <stop offset="1" stop-color="#25b6d6"/>
+    </linearGradient>
+    <linearGradient id="cloud" x1="0" x2="0" y1="0" y2="1">
+      <stop offset="0" stop-color="#fff"/>
+      <stop offset="1" stop-color="#d9e8f4"/>
+    </linearGradient>
+  </defs>
+  <rect x="5" y="5" width="118" height="118" rx="27" fill="url(#sky)" stroke="#163c6a" stroke-width="2"/>
+  <g stroke="#ffdc72" stroke-width="4" stroke-linecap="round">
+    <path d="M78 14v7M78 73v7M45 47h7M104 47h7M55 24l5 5M96 65l5 5M55 70l5-5M96 29l5-5"/>
+  </g>
+  <circle cx="78" cy="47" r="22" fill="#ffce46" stroke="#f59d29" stroke-width="2"/>
+  <path d="M26 94c-10 0-17-7-17-16s7-17 17-17c4-13 15-21 28-21 14 0 25 10 28 24 11-2 23 5 23 16 0 10-8 17-19 17H30z" transform="translate(0 5)" fill="#17508c" opacity=".23"/>
+  <path d="M26 94c-10 0-17-7-17-16s7-17 17-17c4-13 15-21 28-21 14 0 25 10 28 24 11-2 23 5 23 16 0 10-8 17-19 17H30z" fill="url(#cloud)" stroke="#bfd3e6" stroke-width="1.5" stroke-linejoin="round"/>
+</svg>

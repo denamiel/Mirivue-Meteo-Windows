@@ -1,0 +1,5 @@
+GeoNames geographical database — https://www.geonames.org/
+Source: https://download.geonames.org/export/dump/cities500.zip
+Creative Commons Attribution 4.0 International: https://creativecommons.org/licenses/by/4.0/
+Transformed into a compact offline city index (selected columns, rounded coordinates, compressed).
+The data is provided as is, without warranty of accuracy, timeliness or completeness.

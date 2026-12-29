@@ -1,0 +1,143 @@
+name: Mirivue Météo — qualification MSIX
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  assets:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - run: dotnet run --project windows/tests/Tests.csproj -c Release
+      - run: |
+          python -m pip install cairosvg==2.8.2 pillow==12.0.0
+          python windows/generate-icons.py
+          python windows/generate-places.py
+          dotnet run --project windows/tests/Tests.csproj -c Release -- windows/src/Assets/places.tsv.gz
+      - uses: actions/upload-artifact@v4
+        with:
+          name: msix-assets
+          path: |
+            windows/src/Assets/
+            windows/msix/assets/
+          if-no-files-found: error
+          retention-days: 7
+  package:
+    needs: assets
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - uses: actions/download-artifact@v4
+        with:
+          name: msix-assets
+          path: windows
+      - name: Compiler et créer le MSIX de développement
+        shell: pwsh
+        run: |
+          dotnet run --project windows/tests/Tests.csproj -c Release -- windows/src/Assets/places.tsv.gz
+          if ($LASTEXITCODE -ne 0) { throw "Échec des tests modèle" }
+          ./windows/msix/pack.ps1 -PackageName 'MeteoWindows.Development' -Publisher 'CN=MeteoWindowsDevelopmentOnly' -PublisherDisplayName 'Météo Windows (développement)' -Version '0.1.6.0' -Output (Join-Path $PWD 'MeteoWindows-DEV.msix')
+      - name: Installer et lancer le paquet signé de développement
+        shell: powershell
+        run: ./windows/msix/qualify.ps1 -Package (Join-Path $PWD 'MeteoWindows-DEV.msix')
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: qualification-msix
+          path: |
+            msix-smoke.png
+            msix-error.txt
+            meteo-glass-test.txt
+          if-no-files-found: warn
+          retention-days: 7
+      - name: Construire le MSIX de soumission, sans signature
+        if: github.event_name == 'workflow_dispatch'
+        shell: pwsh
+        run: |
+          ./windows/msix/pack.ps1 -Store -PackageName 'denamiel.MirivueMto' -Publisher 'CN=BFE163D1-3312-4D73-BFB2-80AFD16D22FE' -PublisherDisplayName 'denamiel' -Version '0.1.6.0' -Output (Join-Path $PWD 'Mirivue-Meteo-0.1.6.0-x64.msix')
+          # Verify package manifest and all required payloads; do not release or sign the Store package.
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $z=[IO.Compression.ZipFile]::OpenRead((Join-Path $PWD 'Mirivue-Meteo-0.1.6.0-x64.msix'))
+          try {
+            $manifestEntry=$z.GetEntry('AppxManifest.xml')
+            $reader=[IO.StreamReader]::new($manifestEntry.Open())
+            try {[xml]$m=$reader.ReadToEnd()} finally {$reader.Dispose()}
+            $ns=[Xml.XmlNamespaceManager]::new($m.NameTable)
+            $ns.AddNamespace('f','http://schemas.microsoft.com/appx/manifest/foundation/windows10')
+            $ns.AddNamespace('desktop','http://schemas.microsoft.com/appx/manifest/desktop/windows10')
+            if (!$m.SelectSingleNode('/f:Package/f:Capabilities/f:DeviceCapability[@Name="location"]',$ns)) {throw 'Location capability missing'}
+            if (!$m.SelectSingleNode('//desktop:StartupTask[@TaskId="MeteoWindowsStartup" and @Enabled="false"]',$ns)) {throw 'Startup identity or default changed'}
+            foreach ($lang in @('en-GB','fr-FR')) {if (!$m.SelectSingleNode("/f:Package/f:Resources/f:Resource[@Language='$lang']",$ns)) {throw "Missing language $lang"}}
+            $id=$m.SelectSingleNode('/f:Package/f:Identity',$ns)
+            if ($id.Name -ne 'denamiel.MirivueMto' -or $id.Publisher -ne 'CN=BFE163D1-3312-4D73-BFB2-80AFD16D22FE' -or $id.Version -ne '0.1.6.0' -or $id.ProcessorArchitecture -ne 'x64') {throw 'Identity mismatch'}
+            if ($m.SelectSingleNode('/f:Package/f:Properties/f:PublisherDisplayName',$ns).InnerText -ne 'denamiel') {throw 'Publisher display mismatch'}
+            foreach ($name in @('MeteoWindows.exe','MeteoWindows.dll','AppxBlockMap.xml','StoreAssets/Square44x44Logo.png','CONFIDENTIALITE.txt','LICENSE-Communes.txt')) {if (!$z.GetEntry($name)) {throw "Missing $name"}}
+            if ($z.GetEntry('AppxSignature.p7x')) {throw 'Unexpected signature'}
+          } finally {$z.Dispose()}
+          Get-FileHash 'Mirivue-Meteo-0.1.6.0-x64.msix' -Algorithm SHA256
+          $stream=[IO.File]::OpenRead((Join-Path $PWD 'Mirivue-Meteo-0.1.6.0-x64.msix'))
+          try {
+            $buffer=[byte[]]::new(26MB)
+            for ($i=1;$i -le 5;$i++) {
+              $length=0
+              while ($length -lt $buffer.Length) {
+                $read=$stream.Read($buffer,$length,$buffer.Length-$length)
+                if ($read -eq 0) {break};$length+=$read
+              }
+              $target=[IO.File]::OpenWrite((Join-Path $PWD "msix-part-$i.bin"))
+              try {$target.Write($buffer,0,$length)} finally {$target.Dispose()}
+              Get-FileHash "msix-part-$i.bin" -Algorithm SHA256
+            }
+            if ($stream.Position -ne $stream.Length) {throw 'MSIX too large'}
+          } finally {$stream.Dispose()}
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'workflow_dispatch'
+        with:
+          name: msix-part-1
+          path: msix-part-1.bin
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'workflow_dispatch'
+        with:
+          name: msix-part-2
+          path: msix-part-2.bin
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'workflow_dispatch'
+        with:
+          name: msix-part-3
+          path: msix-part-3.bin
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'workflow_dispatch'
+        with:
+          name: msix-part-4
+          path: msix-part-4.bin
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'workflow_dispatch'
+        with:
+          name: msix-part-5
+          path: msix-part-5.bin
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 7

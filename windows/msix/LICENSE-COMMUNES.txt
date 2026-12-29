@@ -1,0 +1,6 @@
+Données publiques françaises : API Découpage administratif (API Géo), data.gouv.fr.
+Sources : https://geo.api.gouv.fr/communes?fields=nom,code,codeDepartement,codeRegion,centre,population&format=json&geometry=centre
+https://geo.api.gouv.fr/departements?fields=nom,code
+Référentiel : https://www.data.gouv.fr/datasets/decoupage-administratif-1
+Licence Ouverte / Open Licence 2.0 : https://www.etalab.gouv.fr/licence-ouverte-open-licence/
+Extraction le 29 décembre 2026 ; transformation en index compact (nom, département, code INSEE, centre géographique arrondi, population, fuseau). Le centre géographique n'est pas forcément le centre habité ; sans garantie d’exhaustivité ou de précision.

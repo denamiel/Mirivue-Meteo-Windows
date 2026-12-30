@@ -7,7 +7,7 @@ Un widget météo de bureau autonome, sobre et configurable, conçu pour Windows
 - Conditions actuelles, prévisions quotidiennes et horaires, pression, humidité et vent.
 - Durée du jour, lever et coucher du soleil ; décimales au choix.
 - Fond standard, transparent ou verre dépoli réglable ; fenêtre outil, sans entrée dans Alt+Tab.
-- Recherche locale de villes et communes (France, outre-mer et monde), coordonnées manuelles ou localisation ponctuelle avec autorisation.
+- Recherche hors ligne de 308 278 lieux : villes, communes et quartiers (France, outre-mer et monde), coordonnées manuelles ou localisation ponctuelle avec autorisation.
 - Interface française et anglaise, démarrage avec Windows sur demande.
 
 ## Installation
@@ -16,9 +16,13 @@ La version 0.1.6 est actuellement distribuée **en test privé et gratuitement**
 
 Après installation : clic droit sur le widget pour accéder aux réglages et à l’aide. Pour le lancement automatique : Paramètres Windows → Applications → Démarrage → Mirivue Météo. Si une ancienne version portable est installée, quitte-la et désactive son raccourci de démarrage avant de lancer celle du Store.
 
+## Catalogue commun
+
+Le fichier de 308 278 lieux du MSIX 0.1.6 (dont 50 663 quartiers et autres localités) est désormais la source commune aux deux éditions. La CI assemble les dix segments du [catalogue canonique KDE](https://github.com/denamiel/Meteo-KDE/tree/c015412eac734507e6363677f1c3df45fe4bf0c7/location-data/world) et contrôle SHA-256 `350a1f5bae71a849ecabbdaee7358ba2b0d4478071ccd0a84b3165795a2991f4`. Aucun téléchargement de données à l’utilisation. `windows/generate-places.py` reste l’outil de préparation d’un futur instantané, à qualifier et épingler ensemble pour les deux éditions.
+
 ## Développement
 
-Application WPF / .NET 10, Windows 11 x64. La CI génère les données locales et les icônes, exécute les tests et vérifie l'installation du MSIX de développement sur un runner Windows. Les paquets de développement ne sont pas destinés à l'installation utilisateur ; aucune soumission au Store n’est automatique.
+Application WPF / .NET 10, Windows 11 x64. La CI assemble le catalogue commun épinglé avec KDE et génère les icônes, exécute les tests et vérifie l'installation du MSIX de développement sur un runner Windows. Les paquets de développement ne sont pas destinés à l'installation utilisateur ; aucune soumission au Store n’est automatique.
 
 - [Documentation de qualification MSIX](windows/msix/README.md)
 - [Politique de confidentialité / Privacy policy](windows/msix/PRIVACY.md)

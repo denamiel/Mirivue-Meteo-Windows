@@ -147,6 +147,31 @@ internal sealed class Controller:IDisposable
         hourly=true; card.Render(result,false,hourly);card.UpdateLayout();if(card.ForecastCount!=6)throw new InvalidOperationException("Vue horaire");
         int originalRows=card.LayoutRows; P.ShowDetails=false;P.ShowDaylight=false;P.ShowDecimals=true;card.Render(result,false,false);if(card.SolarLabel!=null||card.LayoutRows>originalRows-4)throw new InvalidOperationException("Configuration non appliquée");
         var catalog=PlaceWindow.Catalog.Value;if(catalog.Count<100000||!catalog.Search("Albertville").Any(x=>x.InseeCode=="73011"&&x.Label=="Albertville (73) – Savoie, France"&&x.Zone=="Europe/Paris"&&x.Altitude==null)||catalog.Search("Albertville").Count(x=>x.Country=="FR"&&!x.IsLocality)!=1||!catalog.Search("Albertville").Any(x=>x.Country=="US")||!catalog.Search("Rochefourchat").Any(x=>x.InseeCode=="26274")||!catalog.Search("sainte clotilde").Any(x=>x.Country=="RE"&&x.IsLocality&&x.ParentCommune=="Saint-Denis")||!catalog.Search("Saint-Denis").Any(x=>x.InseeCode=="97411"&&x.Zone=="Indian/Reunion"))throw new InvalidOperationException("Index des communes et villes absent ou incomplet");
+        // Real WPF modal dialog: exercise explicit search, selection, and switching to the local catalogue.
+        using(var geocoding=new GeocodingClient(new SmokeGeocodingHandler())){
+            var picker=new PlaceWindow(geocoding){Owner=card};Exception? failure=null;
+            picker.Loaded+=async (_,_)=>{
+                try{
+                    picker.QueryBox.Text="Conflans";picker.SearchButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    var deadline=DateTime.UtcNow.AddSeconds(10);
+                    while(!picker.SearchButton.IsEnabled&&DateTime.UtcNow<deadline)await Task.Delay(50);
+                    if(picker.Results.Items.Count!=1||picker.Results.Items[0] is not Place online||online.Altitude!=337||!online.Label.Contains("Albertville"))throw new InvalidOperationException("Online WPF search");
+                    picker.Mode.SelectedIndex=1;picker.QueryBox.Text="Sainte-Clotilde";
+                    picker.SearchButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    deadline=DateTime.UtcNow.AddSeconds(10);
+                    while(!picker.SearchButton.IsEnabled&&DateTime.UtcNow<deadline)await Task.Delay(50);
+                    var offline=picker.Results.Items.OfType<Place>().FirstOrDefault(x=>x.Country=="RE"&&x.IsLocality);
+                    if(offline is null)throw new InvalidOperationException("Offline WPF search");
+                    picker.Results.SelectedItem=offline;
+                    if(!picker.SelectButton.IsEnabled)throw new InvalidOperationException("Selection disabled");
+                    picker.SelectButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                }catch(Exception e){failure=e;picker.Close();}
+            };
+            bool? accepted=picker.ShowDialog();
+            if(failure is not null)throw failure;
+            if(accepted!=true||picker.Selected?.Country!="RE")throw new InvalidOperationException("Location selection missing");
+        }
+        File.AppendAllText(Path.Combine(Path.GetDirectoryName(Path.GetFullPath(path))!, "meteo-glass-test.txt"),"; METEO_GEOCODING_WPF_OK");
         var settings=new SettingsWindow(P); if(!settings.BlurLabel.Text.Contains("65 %")) throw new InvalidOperationException("Pourcentage initial absent"); settings.BlurSlider.Value=35; if(!settings.BlurLabel.Text.Contains("35 %")) throw new InvalidOperationException("Pourcentage non actualisé"); settings.BlurSlider.Value=100; if(!settings.BlurLabel.Text.Contains("100 %")) throw new InvalidOperationException("Pourcentage maximum absent"); settings.Close();
         if(!card.ContextMenu.Items.OfType<MenuItem>().Any(item=>Equals(item.Header,L.T("Aide…","Help…")))||!Equals(settings.HelpButton.Content,L.T("Aide…","Help…")))throw new InvalidOperationException("Entrée Aide absente");
         if(!card.ContextMenu.Items.OfType<MenuItem>().Any(item=>Equals(item.Header,"À propos…")))throw new InvalidOperationException("Entrée À propos absente");
@@ -360,7 +385,7 @@ internal sealed class SettingsWindow:Window
         var place=Input(L.T("Lieu","Location"),p.Place);var lat=Input(L.T("Latitude (−90 à 90)","Latitude (−90 to 90)"),p.Configured?p.Latitude:"");var lon=Input(L.T("Longitude (−180 à 180)","Longitude (−180 to 180)"),p.Configured?p.Longitude:""); var alt=Input(L.T("Altitude (m ; vide = automatique)","Elevation (m; blank = automatic)"),p.Configured?(p.Altitude?.ToString(CultureInfo.InvariantCulture)??""):"");
         string? zone=p.TimeZoneId;lat.TextChanged+=(_,_)=>zone=null;lon.TextChanged+=(_,_)=>zone=null;
         var locationActions=new StackPanel{Orientation=Orientation.Horizontal,Margin=new Thickness(0,7,0,4)};root.Children.Add(locationActions);
-        var find=new Button{Content=L.T("Rechercher une ville…","Find a city…"),Padding=new Thickness(9,4,9,4)};locationActions.Children.Add(find);
+        var find=new Button{Content=L.T("Rechercher un lieu…","Find a place…"),Padding=new Thickness(9,4,9,4)};locationActions.Children.Add(find);
         var locate=new Button{Content=L.T("Me localiser","Use my location"),Padding=new Thickness(9,4,9,4),Margin=new Thickness(8,0,0,0)};locationActions.Children.Add(locate);
         Button? saveButton=null;
         var locationStatus=new TextBlock{TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,3,0,4)};root.Children.Add(locationStatus);
@@ -389,8 +414,8 @@ internal sealed class SettingsWindow:Window
         var tint=new Slider{Minimum=0,Maximum=100,Value=p.Intensity,TickFrequency=5,IsSnapToTickEnabled=true,AutoToolTipPlacement=AutoToolTipPlacement.TopLeft,AutoToolTipPrecision=0,IsMoveToPointEnabled=true}; BlurSlider=tint; AutomationProperties.SetName(tint,L.T("Intensité du flou en pourcentage","Blur intensity in percent")); tint.ValueChanged+=(_,e)=>BlurLabel.Text=L.T($"Intensité du flou du fond d’écran : {(int)e.NewValue} %",$"Wallpaper blur intensity: {(int)e.NewValue} %");root.Children.Add(tint);  
         root.Children.Add(new TextBlock{Text=L.T("Largeur du widget","Widget width"),Margin=new Thickness(0,5,0,0)});var width=new Slider{Minimum=400,Maximum=850,Value=p.Width,TickFrequency=10,IsSnapToTickEnabled=true};root.Children.Add(width);
         var top=Check(L.T("Toujours au premier plan","Always on top"),p.Topmost);
-        var credits=new TextBlock{Text=L.T("Données : MET Norway (CC BY 4.0). Prévisions agrégées localement ; durée théorique du jour. Icônes MET Norway (MIT). Lieux : API Géo (Licence Ouverte 2.0) et GeoNames (CC BY 4.0).","Data: MET Norway (CC BY 4.0). Forecasts aggregated locally; theoretical daylight. MET Norway icons (MIT). Places: API Géo (Open Licence 2.0) and GeoNames (CC BY 4.0)."),TextWrapping=TextWrapping.Wrap,FontSize=12,Margin=new Thickness(0,8,0,4)};root.Children.Add(credits);
-        var links=new TextBlock();foreach(var pair in new[]{("MET Norway","https://api.met.no/doc/License"),("API Géo","https://geo.api.gouv.fr/"),("GeoNames","https://www.geonames.org/"),(L.T("Licence CC BY 4.0","CC BY 4.0 licence"),"https://creativecommons.org/licenses/by/4.0/")}) {var hyperlink=new System.Windows.Documents.Hyperlink(new System.Windows.Documents.Run(pair.Item1)){NavigateUri=new Uri(pair.Item2)};hyperlink.RequestNavigate+=(_,e)=>Process.Start(new ProcessStartInfo(e.Uri.AbsoluteUri){UseShellExecute=true});links.Inlines.Add(hyperlink);links.Inlines.Add("   ");}root.Children.Add(links);
+        var credits=new TextBlock{Text=L.T("Données : MET Norway (CC BY 4.0). Prévisions agrégées localement ; durée théorique du jour. Icônes MET Norway (MIT). Lieux : Open-Meteo / GeoNames (CC BY 4.0), API Géo (Licence Ouverte 2.0).","Data: MET Norway (CC BY 4.0). Forecasts aggregated locally; theoretical daylight. MET Norway icons (MIT). Places: Open-Meteo / GeoNames (CC BY 4.0), API Géo (Open Licence 2.0)."),TextWrapping=TextWrapping.Wrap,FontSize=12,Margin=new Thickness(0,8,0,4)};root.Children.Add(credits);
+        var links=new TextBlock();foreach(var pair in new[]{("MET Norway","https://api.met.no/doc/License"),("API Géo","https://geo.api.gouv.fr/"),("GeoNames","https://www.geonames.org/"),("Open-Meteo","https://open-meteo.com/en/docs/geocoding-api"),(L.T("Licence CC BY 4.0","CC BY 4.0 licence"),"https://creativecommons.org/licenses/by/4.0/")}) {var hyperlink=new System.Windows.Documents.Hyperlink(new System.Windows.Documents.Run(pair.Item1)){NavigateUri=new Uri(pair.Item2)};hyperlink.RequestNavigate+=(_,e)=>Process.Start(new ProcessStartInfo(e.Uri.AbsoluteUri){UseShellExecute=true});links.Inlines.Add(hyperlink);links.Inlines.Add("   ");}root.Children.Add(links);
         var actions=new StackPanel{Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Right,Margin=new Thickness(0,10,0,0)};
         HelpButton=new Button{Content=L.T("Aide…","Help…"),Padding=new Thickness(14,5,14,5),Margin=new Thickness(0,0,8,0)};
         HelpButton.Click+=(_,_)=>new HelpWindow(PackageSupport.HasIdentity){Owner=this}.ShowDialog();actions.Children.Add(HelpButton);
@@ -448,5 +473,17 @@ internal sealed class AboutWindow : Window
         address.Inlines.Add(PortalLink);root.Children.Add(address);
         var close=new Button{Content=L.T("Fermer","Close"),IsDefault=true,IsCancel=true,Padding=new Thickness(16,6,16,6),HorizontalAlignment=HorizontalAlignment.Right};
         close.Click+=(_,_)=>Close();root.Children.Add(close);
+    }
+}
+
+internal sealed class SmokeGeocodingHandler:System.Net.Http.HttpMessageHandler
+{
+    protected override Task<System.Net.Http.HttpResponseMessage> SendAsync(System.Net.Http.HttpRequestMessage request,CancellationToken cancel)
+    {
+        cancel.ThrowIfCancellationRequested();
+        if(request.RequestUri?.Host!="geocoding-api.open-meteo.com")throw new InvalidOperationException("Unexpected geocoding service");
+        return Task.FromResult(new System.Net.Http.HttpResponseMessage(System.Net.HttpStatusCode.OK){
+            Content=new System.Net.Http.StringContent("""{"results":[{"name":"Conflans","admin4":"Albertville","admin2":"Savoie","country":"France","country_code":"FR","latitude":45.6669,"longitude":6.3978,"elevation":337,"timezone":"Europe/Paris"}]}""",System.Text.Encoding.UTF8,"application/json")
+        });
     }
 }

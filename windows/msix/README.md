@@ -27,3 +27,8 @@ La première ouverture importe, si accessible, les préférences du widget porta
 - Le catalogue officiel API Géo (Licence Ouverte 2.0), identique à KDE, remplace les entrées GeoNames pour les 34 969 communes françaises, y compris les cinq départements et régions d’outre-mer. Recherche locale, code du département, homonymes, fuseau et coordonnées du centre géographique ; altitude laissée automatique. GeoNames reste la source internationale. Les réglages existants ne sont pas modifiés.
 
 - Les archives GeoNames par pays françaises complètent les communes avec les hameaux et quartiers habités, dont Sainte-Clotilde (Saint-Denis, La Réunion). Les rattachements sont indiqués seulement quand un code commune valide figure dans GeoNames. Les espaces et traits d’union sont équivalents dans la recherche ; celle-ci accepte aussi le nom et le territoire.
+
+## Version 0.1.7 : recherche en ligne
+
+- Mode en ligne à la demande, Open-Meteo Geocoding (GeoNames CC BY 4.0), comme KDE Store ; mode hors ligne conservé, coordonnées/altitude et géolocalisation manuelle inchangées. Aucun appel de géocodage tant que l’utilisateur ne lance pas une recherche en ligne. Temporisation, cache borné, annulation et refus de réponses invalides.
+- Distribution prévue gratuite, sans publicité, abonnement ni promotion commerciale. Nouvelle politique de confidentialité requise avant la sortie publique. Ne passer au public qu'après qualification du candidat exact et prise en compte des exigences de certification Microsoft. La version 0.1.6 reste privée tant que la nouvelle soumission n'est pas publiée.

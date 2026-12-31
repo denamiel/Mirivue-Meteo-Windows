@@ -41,7 +41,7 @@ Check(catalog.Search("Saint-Denis").Single().Label=="Saint-Denis (974) – La R�
 var abroad=Places.Read(new StringReader("Albertville\tAlbertville\tUS\tAL\t34.27\t-86.21\t300\tAmerica/Chicago\t22000"));
 Check(abroad.Search("albertville").Single().Label=="Albertville (US, AL)","homonymes internationaux préservés");
 Check(catalog.Nearest(45.69,6.40)?.Name=="Albertville"&&catalog.Nearest(0,0)==null&&catalog.Nearest(-20.88,55.45)?.Altitude==null,"proximité et altitude facultative");
-if(args.Length==1) {
+if(args.Length==1&&args[0]!="--live-geocoding") {
     using var file=File.OpenRead(args[0]);using var zip=new System.IO.Compression.GZipStream(file,System.IO.Compression.CompressionMode.Decompress);using var reader=new StreamReader(zip);
     var actual=Places.Read(reader);
     var albertville=actual.Search("Albertville");
@@ -52,6 +52,39 @@ if(args.Length==1) {
     Check(actual.Search("sainte clotilde reunion").Any(p=>p.Country=="RE"&&p.IsLocality),"recherche avec territoire");
     Check(actual.Search("Saint-Denis").Any(p=>p.InseeCode=="97411"&&p.Zone=="Indian/Reunion"&&p.Label=="Saint-Denis (974) – La Réunion, France"),"catalogue final : La Réunion");
 }
+
+// Geocoding is explicit, bounded, and never modifies a saved location.
+const string geoFixture="""{"results":[{"name":"Conflans","admin4":"Albertville","admin2":"Savoie","admin1":"Auvergne-Rhône-Alpes","country":"France","country_code":"FR","latitude":45.6669,"longitude":6.3978,"elevation":337,"timezone":"Europe/Paris"},{"name":"Sainte-Clotilde","admin4":"Saint-Denis","country":"Réunion","country_code":"RE","latitude":-20.90429,"longitude":55.47826,"timezone":"Indian/Reunion"},{"name":"Invalid","latitude":91,"longitude":0},{"name":"<Test>","latitude":0,"longitude":0,"timezone":"../invalid","elevation":10000}]}""";
+var geoRows=GeocodingClient.Parse(Encoding.UTF8.GetBytes(geoFixture));
+Check(geoRows.Count==3&&geoRows[0].Label=="Conflans · Albertville · Savoie · Auvergne-Rhône-Alpes · France"&&geoRows[0].Altitude==337&&geoRows[0].Zone=="Europe/Paris","geocoding Conflans label/coordinates/altitude");
+Check(geoRows[1].Zone=="Indian/Reunion"&&geoRows[1].Altitude==null&&geoRows[2].Name=="Test"&&geoRows[2].Zone==""&&geoRows[2].Altitude==null,"geocoding missing elevation and malformed fields");
+Check(GeocodingClient.Parse(Encoding.UTF8.GetBytes("{}")).Count==0,"geocoding no results");
+try{GeocodingClient.Parse(Encoding.UTF8.GetBytes("{\"results\":{}}"));throw new Exception("malformed accepted");}catch(InvalidDataException){Console.WriteLine("OK malformed geocoding refused");}
+var gh=new GeoMock{Body=geoFixture};
+using(var geo=new GeocodingClient(gh)){
+    Check(gh.Count==0,"no request before user search");
+    var a=await geo.SearchAsync("  Conflans  ", "fr", CancellationToken.None);
+    var b=await geo.SearchAsync("conflans", "fr", CancellationToken.None);
+    Check(gh.Count==1&&a.Count==b.Count&&gh.Url!.Contains("name=Conflans")&&gh.Url.Contains("language=fr"),"explicit search and cache");
+    await geo.SearchAsync("Saint-Denis, Réunion","en",CancellationToken.None);
+    Check(gh.Count==2&&gh.Url!.Contains("Saint-Denis%2C%20R%C3%A9union")&&gh.Url.Contains("language=en"),"escaped Unicode and language");
+    using var cancelled=new CancellationTokenSource();cancelled.Cancel();
+    try{await geo.SearchAsync("Paris","fr",cancelled.Token);throw new Exception("cancellation accepted");}catch(OperationCanceledException){}
+    Check(gh.Count==2,"cancelled search sends nothing");
+}
+var limited=new GeoMock{Status=429};
+using(var geo=new GeocodingClient(limited)){
+    for(int i=0;i<2;i++){try{await geo.SearchAsync("Berlin","en",CancellationToken.None);throw new Exception("429 accepted");}catch(HttpRequestException e) when(e.StatusCode==HttpStatusCode.TooManyRequests){}}
+    Check(limited.Count==1,"429 blocks another request");
+}
+if(args.Contains("--live-geocoding")){
+    using var live=new GeocodingClient();
+    foreach(var (query,lang,latitude,longitude) in new[]{("Albertville","fr",45.67452,6.39061),("Conflans","fr",45.6669,6.3978),("Sainte-Clotilde","en",-20.90429,55.47826)}){
+        var rows=await live.SearchAsync(query,lang,CancellationToken.None);
+        Check(rows.Any(x=>Math.Abs(x.Latitude-latitude)<.02&&Math.Abs(x.Longitude-longitude)<.02),"LIVE_GEOCODING_OK "+query);
+    }
+}
+
 var folder=Path.Combine(Path.GetTempPath(),"MeteoWinTests-"+Guid.NewGuid());Directory.CreateDirectory(folder);
 try{
   Check(!Preferences.Load(folder).Configured,"premier démarrage demande un lieu");
@@ -85,5 +118,15 @@ sealed class Mock:HttpMessageHandler{
    var r=new HttpResponseMessage((HttpStatusCode)Status){Content=new StringContent(Status==200?WeatherData.Fixture(DateTimeOffset.UtcNow):"",Encoding.UTF8,"application/json")};
    r.Content.Headers.Expires=DateTimeOffset.UtcNow.AddHours(1);r.Content.Headers.LastModified=DateTimeOffset.UtcNow.AddMinutes(-10);
    if(Status==429)r.Headers.RetryAfter=new RetryConditionHeaderValue(TimeSpan.FromHours(1));return Task.FromResult(r);
+ }
+}
+
+sealed class GeoMock:HttpMessageHandler{
+ public int Count,Status=200; public string Body="{}",Url="";
+ protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage req,CancellationToken ct){
+    Count++;Url=req.RequestUri!.AbsoluteUri;
+    if(req.Method!=HttpMethod.Get||req.RequestUri.Host!="geocoding-api.open-meteo.com"||req.RequestUri.Scheme!="https")throw new Exception("Unexpected geocoding endpoint");
+    var r=new HttpResponseMessage((HttpStatusCode)Status){Content=new StringContent(Body,Encoding.UTF8,"application/json")};
+    if(Status==429)r.Headers.RetryAfter=new RetryConditionHeaderValue(TimeSpan.FromMinutes(2));return Task.FromResult(r);
  }
 }

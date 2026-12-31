@@ -9,7 +9,7 @@
     <EnableWindowsTargeting>true</EnableWindowsTargeting>
     <AssemblyName>MeteoWindows</AssemblyName>
     <RootNamespace>MeteoWindows</RootNamespace>
-    <Version>0.1.6</Version>
+    <Version>0.1.7</Version>
     <Product>Mirivue Météo</Product>
     <Description>Widget météo pour Windows 11</Description>
     <ApplicationIcon>Assets/meteo.ico</ApplicationIcon>

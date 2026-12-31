@@ -72,6 +72,7 @@ internal sealed class Controller:IDisposable
         menu.Items.Add(L.T("Afficher","Show"),null,(_,_)=>app.Dispatcher.Invoke(Show));
         menu.Items.Add(L.T("Configurer…","Settings…"),null,(_,_)=>app.Dispatcher.Invoke(Configure));
         menu.Items.Add(L.T("Aide…","Help…"),null,(_,_)=>app.Dispatcher.Invoke(Help));
+        menu.Items.Add(L.T("À propos…","About…"),null,(_,_)=>app.Dispatcher.Invoke(About));
         menu.Items.Add(L.T("Quitter","Exit"),null,(_,_)=>app.Dispatcher.Invoke(Quit));
         tray.ContextMenuStrip=menu;previous?.Dispose();
     }
@@ -80,7 +81,7 @@ internal sealed class Controller:IDisposable
     }
     void CreateCard() {
         var old=card;var left=P.Left;var top=P.Top;
-        var next=new Card(P,Show,Configure,Help,Quit,()=>_=Refresh(),value=>{hourly=value;card?.Render(result,busy,hourly);},demo);
+        var next=new Card(P,Show,Configure,Help,About,Quit,()=>_=Refresh(),value=>{hourly=value;card?.Render(result,busy,hourly);},demo);
         card=next;app.MainWindow=next;
         next.Render(result,busy,hourly);
         next.Closing+=(_,e)=>{if(!quitting&&ReferenceEquals(card,next)){e.Cancel=true;RememberLocation();next.Hide();TrySave();}};
@@ -100,6 +101,12 @@ internal sealed class Controller:IDisposable
         if(card==null||card.IsSettingsOpen)return;
         Show();card.IsSettingsOpen=true;
         try{new HelpWindow(PackageSupport.HasIdentity){Owner=card}.ShowDialog();}
+        finally{card.IsSettingsOpen=false;card.SendToDesktop();}
+    }
+    void About() {
+        if(card==null||card.IsSettingsOpen)return;
+        Show();card.IsSettingsOpen=true;
+        try{new AboutWindow(){Owner=card}.ShowDialog();}
         finally{card.IsSettingsOpen=false;card.SendToDesktop();}
     }
     async Task Refresh() {
@@ -140,8 +147,38 @@ internal sealed class Controller:IDisposable
         hourly=true; card.Render(result,false,hourly);card.UpdateLayout();if(card.ForecastCount!=6)throw new InvalidOperationException("Vue horaire");
         int originalRows=card.LayoutRows; P.ShowDetails=false;P.ShowDaylight=false;P.ShowDecimals=true;card.Render(result,false,false);if(card.SolarLabel!=null||card.LayoutRows>originalRows-4)throw new InvalidOperationException("Configuration non appliquée");
         var catalog=PlaceWindow.Catalog.Value;if(catalog.Count<100000||!catalog.Search("Albertville").Any(x=>x.InseeCode=="73011"&&x.Label=="Albertville (73) – Savoie, France"&&x.Zone=="Europe/Paris"&&x.Altitude==null)||catalog.Search("Albertville").Count(x=>x.Country=="FR"&&!x.IsLocality)!=1||!catalog.Search("Albertville").Any(x=>x.Country=="US")||!catalog.Search("Rochefourchat").Any(x=>x.InseeCode=="26274")||!catalog.Search("sainte clotilde").Any(x=>x.Country=="RE"&&x.IsLocality&&x.ParentCommune=="Saint-Denis")||!catalog.Search("Saint-Denis").Any(x=>x.InseeCode=="97411"&&x.Zone=="Indian/Reunion"))throw new InvalidOperationException("Index des communes et villes absent ou incomplet");
+        // Real WPF modal dialog: exercise explicit search, selection, and switching to the local catalogue.
+        using(var geocoding=new GeocodingClient(new SmokeGeocodingHandler())){
+            var picker=new PlaceWindow(geocoding){Owner=card};Exception? failure=null;
+            picker.Loaded+=async (_,_)=>{
+                try{
+                    picker.QueryBox.Text="Conflans";picker.SearchButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    var deadline=DateTime.UtcNow.AddSeconds(10);
+                    while(!picker.SearchButton.IsEnabled&&DateTime.UtcNow<deadline)await Task.Delay(50);
+                    if(picker.Results.Items.Count!=1||picker.Results.Items[0] is not Place online||online.Altitude!=337||!online.Label.Contains("Albertville"))throw new InvalidOperationException("Online WPF search");
+                    picker.Mode.SelectedIndex=1;picker.QueryBox.Text="Sainte-Clotilde";
+                    picker.SearchButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    deadline=DateTime.UtcNow.AddSeconds(10);
+                    while(!picker.SearchButton.IsEnabled&&DateTime.UtcNow<deadline)await Task.Delay(50);
+                    var offline=picker.Results.Items.OfType<Place>().FirstOrDefault(x=>x.Country=="RE"&&x.IsLocality);
+                    if(offline is null)throw new InvalidOperationException("Offline WPF search");
+                    picker.Results.SelectedItem=offline;
+                    if(!picker.SelectButton.IsEnabled)throw new InvalidOperationException("Selection disabled");
+                    picker.SelectButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                }catch(Exception e){failure=e;picker.Close();}
+            };
+            bool? accepted=picker.ShowDialog();
+            if(failure is not null)throw failure;
+            if(accepted!=true||picker.Selected?.Country!="RE")throw new InvalidOperationException("Location selection missing");
+        }
+        File.AppendAllText(Path.Combine(Path.GetDirectoryName(Path.GetFullPath(path))!, "meteo-glass-test.txt"),"; METEO_GEOCODING_WPF_OK");
         var settings=new SettingsWindow(P); if(!settings.BlurLabel.Text.Contains("65 %")) throw new InvalidOperationException("Pourcentage initial absent"); settings.BlurSlider.Value=35; if(!settings.BlurLabel.Text.Contains("35 %")) throw new InvalidOperationException("Pourcentage non actualisé"); settings.BlurSlider.Value=100; if(!settings.BlurLabel.Text.Contains("100 %")) throw new InvalidOperationException("Pourcentage maximum absent"); settings.Close();
         if(!card.ContextMenu.Items.OfType<MenuItem>().Any(item=>Equals(item.Header,L.T("Aide…","Help…")))||!Equals(settings.HelpButton.Content,L.T("Aide…","Help…")))throw new InvalidOperationException("Entrée Aide absente");
+        if(!card.ContextMenu.Items.OfType<MenuItem>().Any(item=>Equals(item.Header,"À propos…")))throw new InvalidOperationException("Entrée À propos absente");
+        var about=new AboutWindow(){Owner=card};bool aboutShown=false;
+        about.Loaded+=(_,_)=>{aboutShown=about.Title.StartsWith("À propos")&&about.PortalLink.NavigateUri.AbsoluteUri=="https://github.com/denamiel/Mirivue-Meteo";about.Dispatcher.BeginInvoke(new Action(about.Close));};
+        about.ShowDialog();if(!aboutShown)throw new InvalidOperationException("Lien du portail À propos absent");
+        File.AppendAllText(Path.Combine(Path.GetDirectoryName(Path.GetFullPath(path))!, "meteo-glass-test.txt"),"; À propos FR et lien du portail OK");
         var help=new HelpWindow(true){Owner=card};bool helpShown=false;
         help.Loaded+=(_,_)=>{helpShown=help.Body.Text.Contains("Applications → Démarrage")&&help.Body.Text.Contains("Mirivue Météo");help.Dispatcher.BeginInvoke(new Action(help.Close));};
         help.ShowDialog();if(!helpShown)throw new InvalidOperationException("Aide Store non affichée");
@@ -150,6 +187,7 @@ internal sealed class Controller:IDisposable
         P.ShowDaylight=true;L.Apply("en");await Refresh();card.Render(result,false,false);card.UpdateLayout();
         if(card.SolarLabel==null||!card.SolarLabel.Contains(" to ")||!card.SolarFits||WeatherData.Condition("cloudy")!="Cloudy")throw new InvalidOperationException("English forecast missing or clipped");
         double englishWidth=card.Width;card.Width=400;card.UpdateLayout();if(!card.SolarFits)throw new InvalidOperationException("English solar text clipped at minimum width");card.Width=englishWidth;card.UpdateLayout();
+        var englishAbout=new AboutWindow();if(!englishAbout.Title.StartsWith("About")||englishAbout.PortalLink.NavigateUri.AbsoluteUri!="https://github.com/denamiel/Mirivue-Meteo")throw new InvalidOperationException("English About portal missing");englishAbout.Close();
         var englishHelp=new HelpWindow(true);if(!englishHelp.Body.Text.Contains("Apps → Startup"))throw new InvalidOperationException("English help missing");englishHelp.Close();
         var englishSettings=new SettingsWindow(P);if(!Equals(englishSettings.HelpButton.Content,"Help…"))throw new InvalidOperationException("English settings missing");englishSettings.Close();
         L.Apply("fr");await Refresh();card.Render(result,false,false);
@@ -185,7 +223,7 @@ internal sealed class Card:Window
     Brush Fg=>highContrast?SystemColors.WindowTextBrush:Brush("#FFF5F5F5");
     Brush Muted=>highContrast?SystemColors.GrayTextBrush:Brush("#FFCCCCD4");
     Brush Accent=>highContrast?SystemColors.HighlightBrush:Brush("#FF35A4D3");
-    public Card(Preferences prefs,Action show,Action configure,Action help,Action quit,Action refresh,Action<bool> toggle,bool demo=false) {
+    public Card(Preferences prefs,Action show,Action configure,Action help,Action about,Action quit,Action refresh,Action<bool> toggle,bool demo=false) {
         this.demo=demo;p=prefs;this.configure=configure;this.refresh=refresh;this.toggle=toggle;requestedGlass=p.Background==2;
         Title="Mirivue Météo";WindowStyle=WindowStyle.None;ResizeMode=ResizeMode.NoResize;ShowInTaskbar=false;ShowActivated=false;
         AllowsTransparency=p.Background!=0 && !highContrast;
@@ -195,7 +233,7 @@ internal sealed class Card:Window
         content=new StackPanel{Orientation=Orientation.Vertical};
         surface.Child=content; Content=surface;
         ContextMenu=new ContextMenu();
-        AddMenu(L.T("Configurer…","Settings…"),configure);AddMenu(L.T("Actualiser","Refresh"),refresh);AddMenu(L.T("Aide…","Help…"),help);AddMenu(L.T("Quitter","Exit"),quit);
+        AddMenu(L.T("Configurer…","Settings…"),configure);AddMenu(L.T("Actualiser","Refresh"),refresh);AddMenu(L.T("Aide…","Help…"),help);AddMenu(L.T("À propos…","About…"),about);AddMenu(L.T("Quitter","Exit"),quit);
         if(requestedGlass){
             ContextMenu.Items.Add(new Separator());
             var glassStatus=new MenuItem{IsEnabled=false};
@@ -347,7 +385,7 @@ internal sealed class SettingsWindow:Window
         var place=Input(L.T("Lieu","Location"),p.Place);var lat=Input(L.T("Latitude (−90 à 90)","Latitude (−90 to 90)"),p.Configured?p.Latitude:"");var lon=Input(L.T("Longitude (−180 à 180)","Longitude (−180 to 180)"),p.Configured?p.Longitude:""); var alt=Input(L.T("Altitude (m ; vide = automatique)","Elevation (m; blank = automatic)"),p.Configured?(p.Altitude?.ToString(CultureInfo.InvariantCulture)??""):"");
         string? zone=p.TimeZoneId;lat.TextChanged+=(_,_)=>zone=null;lon.TextChanged+=(_,_)=>zone=null;
         var locationActions=new StackPanel{Orientation=Orientation.Horizontal,Margin=new Thickness(0,7,0,4)};root.Children.Add(locationActions);
-        var find=new Button{Content=L.T("Rechercher une ville…","Find a city…"),Padding=new Thickness(9,4,9,4)};locationActions.Children.Add(find);
+        var find=new Button{Content=L.T("Rechercher un lieu…","Find a place…"),Padding=new Thickness(9,4,9,4)};locationActions.Children.Add(find);
         var locate=new Button{Content=L.T("Me localiser","Use my location"),Padding=new Thickness(9,4,9,4),Margin=new Thickness(8,0,0,0)};locationActions.Children.Add(locate);
         Button? saveButton=null;
         var locationStatus=new TextBlock{TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,3,0,4)};root.Children.Add(locationStatus);
@@ -376,8 +414,8 @@ internal sealed class SettingsWindow:Window
         var tint=new Slider{Minimum=0,Maximum=100,Value=p.Intensity,TickFrequency=5,IsSnapToTickEnabled=true,AutoToolTipPlacement=AutoToolTipPlacement.TopLeft,AutoToolTipPrecision=0,IsMoveToPointEnabled=true}; BlurSlider=tint; AutomationProperties.SetName(tint,L.T("Intensité du flou en pourcentage","Blur intensity in percent")); tint.ValueChanged+=(_,e)=>BlurLabel.Text=L.T($"Intensité du flou du fond d’écran : {(int)e.NewValue} %",$"Wallpaper blur intensity: {(int)e.NewValue} %");root.Children.Add(tint);  
         root.Children.Add(new TextBlock{Text=L.T("Largeur du widget","Widget width"),Margin=new Thickness(0,5,0,0)});var width=new Slider{Minimum=400,Maximum=850,Value=p.Width,TickFrequency=10,IsSnapToTickEnabled=true};root.Children.Add(width);
         var top=Check(L.T("Toujours au premier plan","Always on top"),p.Topmost);
-        var credits=new TextBlock{Text=L.T("Données : MET Norway (CC BY 4.0). Prévisions agrégées localement ; durée théorique du jour. Icônes MET Norway (MIT). Lieux : API Géo (Licence Ouverte 2.0) et GeoNames (CC BY 4.0).","Data: MET Norway (CC BY 4.0). Forecasts aggregated locally; theoretical daylight. MET Norway icons (MIT). Places: API Géo (Open Licence 2.0) and GeoNames (CC BY 4.0)."),TextWrapping=TextWrapping.Wrap,FontSize=12,Margin=new Thickness(0,8,0,4)};root.Children.Add(credits);
-        var links=new TextBlock();foreach(var pair in new[]{("MET Norway","https://api.met.no/doc/License"),("API Géo","https://geo.api.gouv.fr/"),("GeoNames","https://www.geonames.org/"),(L.T("Licence CC BY 4.0","CC BY 4.0 licence"),"https://creativecommons.org/licenses/by/4.0/")}) {var hyperlink=new System.Windows.Documents.Hyperlink(new System.Windows.Documents.Run(pair.Item1)){NavigateUri=new Uri(pair.Item2)};hyperlink.RequestNavigate+=(_,e)=>Process.Start(new ProcessStartInfo(e.Uri.AbsoluteUri){UseShellExecute=true});links.Inlines.Add(hyperlink);links.Inlines.Add("   ");}root.Children.Add(links);
+        var credits=new TextBlock{Text=L.T("Données : MET Norway (CC BY 4.0). Prévisions agrégées localement ; durée théorique du jour. Icônes MET Norway (MIT). Lieux : Open-Meteo / GeoNames (CC BY 4.0), API Géo (Licence Ouverte 2.0).","Data: MET Norway (CC BY 4.0). Forecasts aggregated locally; theoretical daylight. MET Norway icons (MIT). Places: Open-Meteo / GeoNames (CC BY 4.0), API Géo (Open Licence 2.0)."),TextWrapping=TextWrapping.Wrap,FontSize=12,Margin=new Thickness(0,8,0,4)};root.Children.Add(credits);
+        var links=new TextBlock();foreach(var pair in new[]{("MET Norway","https://api.met.no/doc/License"),("API Géo","https://geo.api.gouv.fr/"),("GeoNames","https://www.geonames.org/"),("Open-Meteo","https://open-meteo.com/en/docs/geocoding-api"),(L.T("Licence CC BY 4.0","CC BY 4.0 licence"),"https://creativecommons.org/licenses/by/4.0/")}) {var hyperlink=new System.Windows.Documents.Hyperlink(new System.Windows.Documents.Run(pair.Item1)){NavigateUri=new Uri(pair.Item2)};hyperlink.RequestNavigate+=(_,e)=>Process.Start(new ProcessStartInfo(e.Uri.AbsoluteUri){UseShellExecute=true});links.Inlines.Add(hyperlink);links.Inlines.Add("   ");}root.Children.Add(links);
         var actions=new StackPanel{Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Right,Margin=new Thickness(0,10,0,0)};
         HelpButton=new Button{Content=L.T("Aide…","Help…"),Padding=new Thickness(14,5,14,5),Margin=new Thickness(0,0,8,0)};
         HelpButton.Click+=(_,_)=>new HelpWindow(PackageSupport.HasIdentity){Owner=this}.ShowDialog();actions.Children.Add(HelpButton);
@@ -407,5 +445,45 @@ internal sealed class HelpWindow:Window
         root.Children.Add(new TextBlock{Text=L.T("Astuce : un clic droit sur le widget ou son icône dans la zone de notification permet d’accéder aux réglages et de quitter l’application.","Tip: right-click the widget or its notification area icon to access settings and exit."),TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,12,0,10)});
         var close=new Button{Content=L.T("Fermer","Close"),IsDefault=true,IsCancel=true,Padding=new Thickness(16,6,16,6),HorizontalAlignment=HorizontalAlignment.Right};
         close.Click+=(_,_)=>Close();root.Children.Add(close);
+    }
+}
+
+internal sealed class AboutWindow : Window
+{
+    internal System.Windows.Documents.Hyperlink PortalLink { get; }
+    public AboutWindow()
+    {
+        Title=L.T("À propos — Mirivue Météo","About — Mirivue Météo");
+        Width=455;SizeToContent=SizeToContent.Height;ResizeMode=ResizeMode.NoResize;
+        WindowStartupLocation=WindowStartupLocation.CenterOwner;ShowInTaskbar=false;
+        var root=new StackPanel{Margin=new Thickness(18)};Content=root;
+        root.Children.Add(new TextBlock{Text="Mirivue Météo",FontSize=22,FontWeight=FontWeights.SemiBold});
+        root.Children.Add(new TextBlock{Text=L.T("Version : ","Version: ")+(typeof(AboutWindow).Assembly.GetName().Version?.ToString(3)??""),Margin=new Thickness(0,5,0,10)});
+        root.Children.Add(new TextBlock{Text=L.T("Widget météo de bureau pour Windows 11. Données MET Norway. Code source sous licence MIT.","Desktop weather widget for Windows 11. Forecasts from MET Norway. Source code under the MIT licence."),TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,0,0,10)});
+        var address=new TextBlock{TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,0,0,14)};
+        address.Inlines.Add(L.T("Site du projet :\n","Project website:\n"));
+        var portal=new Uri("https://github.com/denamiel/Mirivue-Meteo");
+        PortalLink=new System.Windows.Documents.Hyperlink(new System.Windows.Documents.Run(portal.AbsoluteUri)){NavigateUri=portal};
+        PortalLink.RequestNavigate+=(_,e)=>{
+            e.Handled=true;
+            try{Process.Start(new ProcessStartInfo(portal.AbsoluteUri){UseShellExecute=true});}
+            catch(System.ComponentModel.Win32Exception){MessageBox.Show(this,L.T("Impossible d’ouvrir le navigateur.","Could not open the browser."),"Mirivue Météo",MessageBoxButton.OK,MessageBoxImage.Warning);}
+            catch(InvalidOperationException){MessageBox.Show(this,L.T("Impossible d’ouvrir le navigateur.","Could not open the browser."),"Mirivue Météo",MessageBoxButton.OK,MessageBoxImage.Warning);}
+        };
+        address.Inlines.Add(PortalLink);root.Children.Add(address);
+        var close=new Button{Content=L.T("Fermer","Close"),IsDefault=true,IsCancel=true,Padding=new Thickness(16,6,16,6),HorizontalAlignment=HorizontalAlignment.Right};
+        close.Click+=(_,_)=>Close();root.Children.Add(close);
+    }
+}
+
+internal sealed class SmokeGeocodingHandler:System.Net.Http.HttpMessageHandler
+{
+    protected override Task<System.Net.Http.HttpResponseMessage> SendAsync(System.Net.Http.HttpRequestMessage request,CancellationToken cancel)
+    {
+        cancel.ThrowIfCancellationRequested();
+        if(request.RequestUri?.Host!="geocoding-api.open-meteo.com")throw new InvalidOperationException("Unexpected geocoding service");
+        return Task.FromResult(new System.Net.Http.HttpResponseMessage(System.Net.HttpStatusCode.OK){
+            Content=new System.Net.Http.StringContent("""{"results":[{"name":"Conflans","admin4":"Albertville","admin2":"Savoie","country":"France","country_code":"FR","latitude":45.6669,"longitude":6.3978,"elevation":337,"timezone":"Europe/Paris"}]}""",System.Text.Encoding.UTF8,"application/json")
+        });
     }
 }

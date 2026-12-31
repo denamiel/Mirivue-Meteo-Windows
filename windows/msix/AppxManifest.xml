@@ -5,7 +5,7 @@
          xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
          IgnorableNamespaces="uap desktop rescap">
   <!-- Development values are replaced by the exact Partner Center identity for Store builds. -->
-  <Identity Name="MeteoWindows.Development" Publisher="CN=MeteoWindowsDevelopmentOnly" Version="0.1.6.0" ProcessorArchitecture="x64"/>
+  <Identity Name="MeteoWindows.Development" Publisher="CN=MeteoWindowsDevelopmentOnly" Version="0.1.7.0" ProcessorArchitecture="x64"/>
   <Properties>
     <DisplayName>Mirivue Météo</DisplayName>
     <PublisherDisplayName>Mirivue Météo (développement)</PublisherDisplayName>

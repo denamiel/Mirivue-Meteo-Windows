@@ -7,10 +7,11 @@ using System.Linq;
 using System.Reflection;
 using System.Text;
 namespace MeteoWindows;
-public sealed record Place(string Name,string Ascii,string Country,string Region,double Latitude,double Longitude,int? Altitude,string Zone,int Population,string? InseeCode=null,string? ParentCommune=null,bool IsLocality=false)
+public sealed record Place(string Name,string Ascii,string Country,string Region,double Latitude,double Longitude,int? Altitude,string Zone,int Population,string? InseeCode=null,string? ParentCommune=null,bool IsLocality=false,string? OnlineLabel=null)
 {
     public string Label {
         get {
+            if(OnlineLabel is not null)return OnlineLabel;
             if(InseeCode is not null||IsLocality) {
                 int i=Region.LastIndexOf(" (",StringComparison.Ordinal);
                 if(i>0&&Region.EndsWith(")",StringComparison.Ordinal)) {

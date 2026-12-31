@@ -16,10 +16,12 @@ jobs:
         with:
           dotnet-version: '10.0.x'
       - run: dotnet run --project windows/tests/Tests.csproj -c Release
+      - name: Geocoding HTTPS réel, trois lieux publics
+        run: dotnet run --project windows/tests/Tests.csproj -c Release -- --live-geocoding
       - run: |
           python -m pip install cairosvg==2.8.2 pillow==12.0.0
           python windows/generate-icons.py
-          python windows/generate-places.py
+          python windows/fetch-shared-places.py
           dotnet run --project windows/tests/Tests.csproj -c Release -- windows/src/Assets/places.tsv.gz
       - uses: actions/upload-artifact@v4
         with:
@@ -47,7 +49,7 @@ jobs:
         run: |
           dotnet run --project windows/tests/Tests.csproj -c Release -- windows/src/Assets/places.tsv.gz
           if ($LASTEXITCODE -ne 0) { throw "Échec des tests modèle" }
-          ./windows/msix/pack.ps1 -PackageName 'MeteoWindows.Development' -Publisher 'CN=MeteoWindowsDevelopmentOnly' -PublisherDisplayName 'Météo Windows (développement)' -Version '0.1.6.0' -Output (Join-Path $PWD 'MeteoWindows-DEV.msix')
+          ./windows/msix/pack.ps1 -PackageName 'MeteoWindows.Development' -Publisher 'CN=MeteoWindowsDevelopmentOnly' -PublisherDisplayName 'Météo Windows (développement)' -Version '0.1.7.0' -Output (Join-Path $PWD 'MeteoWindows-DEV.msix')
       - name: Installer et lancer le paquet signé de développement
         shell: powershell
         run: ./windows/msix/qualify.ps1 -Package (Join-Path $PWD 'MeteoWindows-DEV.msix')
@@ -65,10 +67,10 @@ jobs:
         if: github.event_name == 'workflow_dispatch'
         shell: pwsh
         run: |
-          ./windows/msix/pack.ps1 -Store -PackageName 'denamiel.MirivueMto' -Publisher 'CN=BFE163D1-3312-4D73-BFB2-80AFD16D22FE' -PublisherDisplayName 'denamiel' -Version '0.1.6.0' -Output (Join-Path $PWD 'Mirivue-Meteo-0.1.6.0-x64.msix')
+          ./windows/msix/pack.ps1 -Store -PackageName 'denamiel.MirivueMto' -Publisher 'CN=BFE163D1-3312-4D73-BFB2-80AFD16D22FE' -PublisherDisplayName 'denamiel' -Version '0.1.7.0' -Output (Join-Path $PWD 'Mirivue-Meteo-0.1.7.0-x64.msix')
           # Verify package manifest and all required payloads; do not release or sign the Store package.
           Add-Type -AssemblyName System.IO.Compression.FileSystem
-          $z=[IO.Compression.ZipFile]::OpenRead((Join-Path $PWD 'Mirivue-Meteo-0.1.6.0-x64.msix'))
+          $z=[IO.Compression.ZipFile]::OpenRead((Join-Path $PWD 'Mirivue-Meteo-0.1.7.0-x64.msix'))
           try {
             $manifestEntry=$z.GetEntry('AppxManifest.xml')
             $reader=[IO.StreamReader]::new($manifestEntry.Open())
@@ -80,13 +82,13 @@ jobs:
             if (!$m.SelectSingleNode('//desktop:StartupTask[@TaskId="MeteoWindowsStartup" and @Enabled="false"]',$ns)) {throw 'Startup identity or default changed'}
             foreach ($lang in @('en-GB','fr-FR')) {if (!$m.SelectSingleNode("/f:Package/f:Resources/f:Resource[@Language='$lang']",$ns)) {throw "Missing language $lang"}}
             $id=$m.SelectSingleNode('/f:Package/f:Identity',$ns)
-            if ($id.Name -ne 'denamiel.MirivueMto' -or $id.Publisher -ne 'CN=BFE163D1-3312-4D73-BFB2-80AFD16D22FE' -or $id.Version -ne '0.1.6.0' -or $id.ProcessorArchitecture -ne 'x64') {throw 'Identity mismatch'}
+            if ($id.Name -ne 'denamiel.MirivueMto' -or $id.Publisher -ne 'CN=BFE163D1-3312-4D73-BFB2-80AFD16D22FE' -or $id.Version -ne '0.1.7.0' -or $id.ProcessorArchitecture -ne 'x64') {throw 'Identity mismatch'}
             if ($m.SelectSingleNode('/f:Package/f:Properties/f:PublisherDisplayName',$ns).InnerText -ne 'denamiel') {throw 'Publisher display mismatch'}
             foreach ($name in @('MeteoWindows.exe','MeteoWindows.dll','AppxBlockMap.xml','StoreAssets/Square44x44Logo.png','CONFIDENTIALITE.txt','LICENSE-Communes.txt')) {if (!$z.GetEntry($name)) {throw "Missing $name"}}
             if ($z.GetEntry('AppxSignature.p7x')) {throw 'Unexpected signature'}
           } finally {$z.Dispose()}
-          Get-FileHash 'Mirivue-Meteo-0.1.6.0-x64.msix' -Algorithm SHA256
-          $stream=[IO.File]::OpenRead((Join-Path $PWD 'Mirivue-Meteo-0.1.6.0-x64.msix'))
+          Get-FileHash 'Mirivue-Meteo-0.1.7.0-x64.msix' -Algorithm SHA256
+          $stream=[IO.File]::OpenRead((Join-Path $PWD 'Mirivue-Meteo-0.1.7.0-x64.msix'))
           try {
             $buffer=[byte[]]::new(26MB)
             for ($i=1;$i -le 5;$i++) {
